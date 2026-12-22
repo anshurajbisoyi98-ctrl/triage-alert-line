@@ -11,6 +11,12 @@ interface Words {
   /** Said first; in Hindi, right after the caller chose it. */
   greeting(c: CallContext): string;
   when: string;
+  /** Said before a spoken time is saved: "fifteen" and "fifty" sound alike on a phone. */
+  check(minutes: number): string;
+  /** Practice only: after "I can't come", the caller may go on as the next doctor. */
+  offerNext: string;
+  nextGreeting(c: CallContext): string;
+  goodbye: string;
   keypad: string;
   timeUp: string;
   notSaved: string;
@@ -30,6 +36,12 @@ const en: Words = {
         `For Hindi, press 3. Imagine you are the doctor on duty. ${en.alert(c)}. ${QUESTION}`
       : `This is an automated call from the hospital alert line. ${en.alert(c)}. ${QUESTION}`,
   when: 'How many minutes until you arrive?',
+  check: (m) => `${m} ${m === 1 ? 'minute' : 'minutes'}, is that right?`,
+  offerNext:
+    'Thank you. I have noted that you cannot come. In a real alert, the next person on duty ' +
+    'would be called now. To answer as that next doctor, press 4. Or just hang up.',
+  nextGreeting: (c) => `Now you are the next doctor on duty. ${en.alert(c)}. ${QUESTION}`,
+  goodbye: 'This was a practice call, so nothing was changed. Goodbye.',
   keypad:
     'Sorry, I could not follow that. Please press 1 if you are coming, or 2 if you cannot come.',
   timeUp: 'I have to end this call. Please open the Alerts screen. Goodbye.',
@@ -51,6 +63,14 @@ const hi: Words = {
     'क्या आप आ रहे हैं, और कितने मिनट में? ' +
     'आ रहे हैं तो 1 दबाएँ, नहीं आ सकते तो 2 दबाएँ।',
   when: 'आप कितने मिनट में पहुँचेंगे?',
+  check: (m) => `${m} मिनट, ठीक है?`,
+  offerNext:
+    'धन्यवाद। मैंने दर्ज कर लिया है कि आप नहीं आ सकते। असली अलर्ट में अब अगले डॉक्टर को फ़ोन जाता। ' +
+    'अगले डॉक्टर बनकर जवाब देने के लिए 4 दबाएँ, या फ़ोन रख दें।',
+  nextGreeting: (c) =>
+    `अब आप ड्यूटी पर अगले डॉक्टर हैं। ${hi.alert(c)}। क्या आप आ रहे हैं, और कितने मिनट में? ` +
+    'आ रहे हैं तो 1 दबाएँ, नहीं आ सकते तो 2 दबाएँ।',
+  goodbye: 'यह अभ्यास था, कुछ बदला नहीं गया। नमस्ते।',
   keypad: 'माफ़ कीजिए, मैं समझ नहीं पाई। आ रहे हैं तो 1 दबाएँ, नहीं आ सकते तो 2 दबाएँ।',
   timeUp: 'अब यह कॉल ख़त्म करनी होगी। नमस्ते।',
   notSaved: 'माफ़ कीजिए, आपका जवाब दर्ज नहीं हो सका। नमस्ते।',

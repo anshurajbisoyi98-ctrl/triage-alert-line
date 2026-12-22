@@ -7,7 +7,7 @@ import { WebSocket } from 'ws';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { Board } from '../src/board.ts';
 import { GroqBrain, type Brain, type SpokenAnswer, type Turn } from '../src/voice/brain.ts';
-import { plainAnswer } from '../src/voice/plain.ts';
+import { plainAnswer, yesOrNo } from '../src/voice/plain.ts';
 import { attachRelay } from '../src/voice/relay.ts';
 import { voiceRouter } from '../src/voice/routes.ts';
 
@@ -86,7 +86,62 @@ describe('the practice line', () => {
     c.send(speech('yes'));
     await c.until(() => c.messages.some((m) => m.last));
     c.send(speech('five minutes'));
+    await c.until(() => c.messages.some((m) => m.token === '5 minutes, is that right?'));
+    c.send(speech('Yes.'));
     expect(await c.end()).toContain('coming in about 5 minutes');
+    expect(heard).toHaveLength(2); // a plain yes needs no AI
+  });
+
+  it('checks a corrected time again', async () => {
+    script = [
+      async () => ({ answer: 'COMING', minutes: 50 }),
+      async () => ({ answer: 'COMING', minutes: 15 }),
+      async () => ({ answer: 'COMING', minutes: 15 }),
+    ];
+    const c = await connect();
+    c.send(speech('fifteen minutes'));
+    await c.until(() => c.messages.some((m) => m.token?.startsWith('50 minutes')));
+    c.send(speech('no, fifteen'));
+    await c.until(() => c.messages.some((m) => m.token?.startsWith('15 minutes')));
+    expect(heard[1]!.at(-2)).toBe('assistant: 50 minutes, is that right?');
+    c.send(speech('yes, fifteen'));
+    expect(await c.end()).toContain('coming in about 15 minutes');
+  });
+
+  it('does not take a "yeah" from before the time was read out as a yes', async () => {
+    script = [
+      async () => ({ answer: 'COMING', minutes: 50 }),
+      async () => ({ answer: 'COMING', minutes: 15 }),
+    ];
+    const c = await connect();
+    c.send(speech('fifteen minutes'));
+    await c.until(() => c.messages.some((m) => m.token?.startsWith('50 minutes')));
+    c.send({ type: 'interrupt', utteranceUntilInterrupt: '' });
+    c.send(speech('yeah'));
+    await c.until(() => c.messages.some((m) => m.token?.startsWith('15 minutes')));
+  });
+
+  it('asks for the time again after a plain no', async () => {
+    script = [async () => ({ answer: 'COMING', minutes: 50 })];
+    const c = await connect();
+    c.send(speech('fifteen minutes'));
+    await c.until(() => c.messages.some((m) => m.token?.startsWith('50 minutes')));
+    c.send(speech('No.'));
+    await c.until(() => c.messages.some((m) => m.token === 'How many minutes until you arrive?'));
+    expect(heard).toHaveLength(1);
+  });
+
+  it('does not check "now", or a time confirmed on the keypad', async () => {
+    script = [async () => ({ answer: 'COMING', minutes: 0 })];
+    const now = await connect();
+    now.send(speech("I'm here"));
+    expect(await now.end()).toContain('coming now');
+    script = [async () => ({ answer: 'COMING', minutes: 20 })];
+    const keypad = await connect();
+    keypad.send(speech('twenty minutes'));
+    await keypad.until(() => keypad.messages.some((m) => m.token?.startsWith('20 minutes')));
+    keypad.send({ type: 'dtmf', digit: '1' });
+    expect(await keypad.end()).toContain('coming in about 20 minutes');
   });
 
   it('remembers only what the person heard before interrupting', async () => {
@@ -102,7 +157,7 @@ describe('the practice line', () => {
     await c.until(() => c.messages.some((m) => m.last));
     c.send({ type: 'interrupt', utteranceUntilInterrupt: 'One two' });
     c.send(speech('no'));
-    expect(await c.end()).toContain('next person on duty would be called');
+    await c.until(() => c.messages.some((m) => m.token?.includes('press 4')));
     expect(heard[1]).toEqual(['user: hello', 'assistant: One two', 'user: no']);
   });
 
@@ -112,7 +167,7 @@ describe('the practice line', () => {
     c.send(speech('hello'));
     await c.until(() => c.messages.some((m) => m.token?.includes('press 1')));
     c.send({ type: 'dtmf', digit: '2' });
-    expect(await c.end()).toContain('cannot come');
+    await c.until(() => c.messages.some((m) => m.token?.includes('noted that you cannot come')));
   });
 
   it('understands a clear answer by itself when the AI fails', async () => {
@@ -122,6 +177,8 @@ describe('the practice line', () => {
     c.send(speech("Okay, I'm coming."));
     await c.until(() => c.messages.some((m) => m.token?.includes('How many minutes')));
     c.send(speech('Ten minutes.'));
+    await c.until(() => c.messages.some((m) => m.token?.startsWith('10 minutes')));
+    c.send(speech('Yes'));
     expect(await c.end()).toContain('coming in about 10 minutes');
   });
 });
@@ -134,6 +191,8 @@ describe('clear answers without the AI', () => {
     ["I'll be there in 10 minutes.", coming(10)],
     ['Yes, I’m coming in about fifteen minutes', coming(15)],
     ["I'm on my way", coming(null)],
+    ['Yeah, ten minutes.', coming(10)],
+    ['Yes, in about 15 minutes', coming(15)],
     ["Sorry, I can't come.", cannot],
     ["I'm in surgery, I can't come.", cannot],
   ])('%s', (text, answer) => {
@@ -159,6 +218,8 @@ describe('clear answers without the AI', () => {
     'yes',
     'no',
     'ten minutes',
+    'no, ten minutes',
+    'yes, not ten minutes',
     'constructor minutes',
   ])('leaves "%s" to the keypad', (text) => {
     expect(plainAnswer(text, 'en', false)).toBeNull();
@@ -171,15 +232,30 @@ describe('clear answers without the AI', () => {
   });
 });
 
+describe('a plain yes or no', () => {
+  it.each([
+    ['Yes.', 'en', 'yes'],
+    ["Yes, that's right.", 'en', 'yes'],
+    ['No', 'en', 'no'],
+    ['yes but maybe later', 'en', null],
+    ['not right', 'en', null],
+    ['हाँ जी', 'hi', 'yes'],
+    ['ठीक है।', 'hi', 'yes'],
+    ['जी नहीं', 'hi', 'no'],
+    ['ठीक नहीं है', 'hi', null],
+  ] as const)('%s', (text, language, meant) => {
+    expect(yesOrNo(text, language)).toBe(meant);
+  });
+});
+
 describe('the demo screen', () => {
-  const setup = async () => {
+  const setup = async (brain: Brain = { reply: async () => null }) => {
     let now = 0;
     const board = new Board(() => now);
     const app = express();
     app.use('/voice', voiceRouter(config, board));
     app.use(board.router());
     const server = createServer(app);
-    const brain: Brain = { reply: async () => null };
     attachRelay(server, config, board, brain);
     await new Promise<void>((r) => server.listen(0, r));
     const at = `localhost:${(server.address() as AddressInfo).port}`;
@@ -228,7 +304,71 @@ describe('the demo screen', () => {
         ],
       }),
     );
+    await t.until(() => expect(c.messages.join()).toContain('press 4'));
+    t.close();
+  });
+
+  it('lets the caller go on as the next doctor', async () => {
+    const t = await setup();
+    const c = await t.dial();
+    c.send({ type: 'dtmf', digit: '4' }); // nothing to pass on yet
+    c.send({ type: 'dtmf', digit: '2' });
+    await t.until(() => expect(c.messages.join()).toContain('press 4'));
+    expect(t.board.snapshot()[0]).toMatchObject({ answer: 'CANNOT_COME', next: null });
+    c.send({ type: 'dtmf', digit: '4' });
+    await t.until(() => expect(c.messages.join()).toContain('you are the next doctor'));
+    expect(t.board.snapshot()[0]!.next).toEqual({ answer: null, minutes: null });
+    c.send({ type: 'dtmf', digit: '1' });
     await t.until(() => expect(c.messages.join()).toContain('This was a practice call'));
+    expect(t.board.snapshot()[0]).toMatchObject({
+      answer: 'CANNOT_COME',
+      next: { answer: 'COMING', minutes: null },
+    });
+    expect(t.board.snapshot()[0]!.steps.map((s) => s.step)).toEqual([
+      'phone',
+      'CANNOT_COME',
+      'next',
+      'COMING',
+    ]);
+    t.close();
+  });
+
+  it('offers the next doctor only once', async () => {
+    const t = await setup();
+    const c = await t.dial();
+    c.send({ type: 'dtmf', digit: '2' });
+    await t.until(() => expect(c.messages.join()).toContain('press 4'));
+    c.send({ type: 'dtmf', digit: '4' });
+    await t.until(() => expect(c.messages.join()).toContain('you are the next doctor'));
+    c.send({ type: 'dtmf', digit: '2' });
+    await t.until(() => expect(c.messages.join()).toContain('"type":"end"'));
+    expect(t.board.snapshot()[0]!.next!.answer).toBe('CANNOT_COME');
+    t.close();
+  });
+
+  it('counts hanging up as the next doctor as no answer', async () => {
+    const t = await setup();
+    const c = await t.dial();
+    c.send({ type: 'dtmf', digit: '2' });
+    await t.until(() => expect(c.messages.join()).toContain('press 4'));
+    c.send({ type: 'dtmf', digit: '4' });
+    await t.until(() => expect(t.board.snapshot()[0]!.next).not.toBeNull());
+    c.ws.close();
+    await t.until(() => expect(t.board.snapshot()[0]!.next!.answer).toBe('NO_ANSWER'));
+    expect(t.board.snapshot()[0]!.answer).toBe('CANNOT_COME');
+    t.close();
+  });
+
+  it('keeps a time that was read back when the caller hangs up', async () => {
+    const t = await setup({ reply: async () => ({ answer: 'COMING', minutes: 10 }) });
+    const c = await t.dial();
+    c.send({ type: 'prompt', voicePrompt: 'ten minutes', last: true });
+    await t.until(() => expect(c.messages.join()).toContain('is that right'));
+    expect(t.board.snapshot()[0]!.answer).toBeNull();
+    c.ws.close();
+    await t.until(() =>
+      expect(t.board.snapshot()[0]).toMatchObject({ answer: 'COMING', minutes: 10 }),
+    );
     t.close();
   });
 
@@ -265,7 +405,12 @@ describe('the demo screen', () => {
     expect(c.messages[1]).toContain(`टोकन ${t.board.snapshot()[0]!.token}`);
     c.send({ type: 'dtmf', digit: '2' });
     await t.until(() => expect(c.messages).toHaveLength(3));
-    const { handoffData } = JSON.parse(c.messages[2]!) as { handoffData: string };
+    expect(c.messages[2]).toContain('4 दबाएँ');
+    c.send({ type: 'dtmf', digit: '4' });
+    await t.until(() => expect(c.messages).toHaveLength(4));
+    c.send({ type: 'dtmf', digit: '2' });
+    await t.until(() => expect(c.messages).toHaveLength(5));
+    const { handoffData } = JSON.parse(c.messages[4]!) as { handoffData: string };
     expect(JSON.parse(handoffData)).toMatchObject({ language: 'hi' });
     const HandoffData = handoffData;
     const url = `${HOST}/voice/done`;
@@ -280,7 +425,7 @@ describe('the demo screen', () => {
 
   it('stops taking calls when there are too many in an hour', async () => {
     const t = await setup();
-    for (let i = 0; i < 20; i++) t.board.start(`caller ${i}`);
+    for (let i = 0; i < 60; i++) t.board.start(`caller ${i}`);
     await expect(t.dial()).rejects.toThrow();
     t.tick(61 * 60_000);
     expect((await t.dial()).xml).toContain('practice call');
@@ -289,7 +434,7 @@ describe('the demo screen', () => {
 
   it('does not let one caller use up the line', () => {
     const board = new Board();
-    for (let i = 0; i < 8; i++) expect(board.start('+15550001')).not.toBeNull();
+    for (let i = 0; i < 20; i++) expect(board.start('+15550001')).not.toBeNull();
     expect(board.start('+15550001')).toBeNull();
     expect(board.start('+15550002')).not.toBeNull();
   });

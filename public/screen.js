@@ -55,9 +55,29 @@ const STEP = {
   spoke: () => 'Spoke to the agent',
   interrupted: () => 'Talked over the agent, which stopped to listen',
   hindi: () => 'Switched to Hindi',
+  next: () => 'Went on as the next doctor',
   COMING: (c) => eta(c.minutes),
-  CANNOT_COME: () => "Can't come. The alert moved on.",
-  NO_ANSWER: () => 'No answer given. The alert moved on.',
+  CANNOT_COME: (c) => `Can't come. ${after(c)}`,
+  NO_ANSWER: (c) => `No answer given. ${after(c)}`,
+};
+/** Only the first doctor's part has a place for the next one. */
+const after = (c) => ('next' in c ? 'The alert moved on.' : 'The alert is still open.');
+/** The caller can answer twice: as the doctor on duty, then as the next one. */
+const speaking = (c) => c.next ?? c;
+/** What the second row says once the caller goes on as the next doctor. */
+const NEXT = {
+  talking: () => [
+    'On the phone',
+    'alert',
+    'The alert moved on, and the next doctor is being asked.',
+  ],
+  COMING: (n) => [
+    eta(n.minutes),
+    'good',
+    'The first doctor could not come. The alert found someone who can.',
+  ],
+  CANNOT_COME: () => ["Can't come", '', 'Still nobody is coming, so the alert is still open.'],
+  NO_ANSWER: () => ['Gave no answer', '', 'Still nobody is coming, so the alert is still open.'],
 };
 
 /** Newest first. `began` is on this browser's clock. */
@@ -79,16 +99,23 @@ function render() {
     $('alert').querySelector('svg')?.remove();
     $('alert').append(digits(token));
   }
-  $('clock-label').textContent = passed
-    ? 'until it moved on'
-    : c?.answer
-      ? 'to get an answer'
-      : 'since the call began';
+  $('clock-label').textContent = c?.next
+    ? c.next.answer === 'COMING'
+      ? 'until someone was coming'
+      : 'since the call began'
+    : passed
+      ? 'until it moved on'
+      : c?.answer
+        ? 'to get an answer'
+        : 'since the call began';
   const chain = $('chain');
   chain.dataset.at = c === null ? 'none' : passed ? 'second' : 'first';
-  chain.toggleAttribute('data-live', state === 'talking' || passed);
+  chain.toggleAttribute(
+    'data-live',
+    state === 'talking' || (passed && (!c.next || c.next.answer === null)),
+  );
 
-  const [first, tone, second, note] = {
+  let [first, tone, second, note] = {
     idle: ['Waiting for a call', '', 'Standing by', 'Your answer will show here as you speak.'],
     talking: [
       'On the phone',
@@ -115,21 +142,25 @@ function render() {
       'Hanging up does not make the alert go quiet. It moves to the next person.',
     ],
   }[state];
+  let secondTone = passed ? 'alert' : '';
+  if (c?.next) [second, secondTone, note] = NEXT[c.next.answer ?? 'talking'](c.next);
+  $('second-who').textContent = c?.next ? 'The same caller' : 'Made up, nobody is called';
   $('first-status').textContent = first;
   $('first').dataset.tone = tone;
   $('second-status').textContent = second;
-  $('second').dataset.tone = passed ? 'alert' : '';
+  $('second').dataset.tone = secondTone;
   $('note').textContent = (example ? 'Example, not a real call. ' : '') + note;
 
   $('log').hidden = c === null;
   // Several sentences in a row are one line.
   const steps = (c?.steps ?? []).filter((s, i, all) => s.step !== all[i - 1]?.step);
+  const went = steps.findIndex((s) => s.step === 'next');
   $('steps').replaceChildren(
-    ...steps.map((s) => {
+    ...steps.map((s, i) => {
       const li = document.createElement('li');
       const time = document.createElement('time');
       time.textContent = clock(s.after);
-      li.append(time, STEP[s.step](c));
+      li.append(time, STEP[s.step](went >= 0 && i > went ? c.next : c));
       return li;
     }),
   );
@@ -141,7 +172,7 @@ function render() {
       const li = document.createElement('li');
       const b = document.createElement('button');
       b.type = 'button';
-      b.textContent = `Token ${o.token}: ${o.answer ? STEP[o.answer](o) : 'on the phone now'}`;
+      b.textContent = `Token ${o.token}: ${speaking(o).answer ? STEP[speaking(o).answer](speaking(o)) : 'on the phone now'}`;
       b.addEventListener('click', () => {
         shownId = o.id;
         render();
@@ -156,7 +187,7 @@ function render() {
 
 function tick() {
   const c = shown();
-  const end = c?.answer ? c.steps.at(-1).after : null;
+  const end = c && speaking(c).answer ? c.steps.at(-1).after : null;
   $('clock').textContent = c ? clock(end ?? Date.now() - c.began) : '0:00';
 }
 setInterval(tick, 250);
@@ -169,19 +200,22 @@ function stopExample() {
 
 function playExample() {
   const began = Date.now();
-  example = { id: 'example', token: 42, began, answer: null, minutes: null, steps: [] };
-  const at = (ms, step, answer = null) =>
+  example = { id: 'example', token: 42, began, answer: null, minutes: null, next: null, steps: [] };
+  const at = (ms, step, change = {}) =>
     timers.push(
       setTimeout(() => {
         example.steps.push({ step, after: ms });
-        example.answer = answer;
+        Object.assign(example, change);
         render();
       }, ms),
     );
   at(0, 'phone');
   at(3000, 'interrupted');
   at(4000, 'spoke');
-  at(9000, 'CANNOT_COME', 'CANNOT_COME');
+  at(9000, 'CANNOT_COME', { answer: 'CANNOT_COME' });
+  at(14000, 'next', { next: { answer: null, minutes: null } });
+  at(18000, 'spoke');
+  at(21000, 'COMING', { next: { answer: 'COMING', minutes: 10 } });
 }
 
 $('example').addEventListener('click', () => {
@@ -211,7 +245,7 @@ function show(e) {
   // Follow a new call, unless the one on screen is still going.
   const current = calls.find((c) => c.id === shownId);
   const newest = calls[0];
-  if (!current || (current.answer !== null && newest && !known.has(newest.id))) {
+  if (!current || (speaking(current).answer !== null && newest && !known.has(newest.id))) {
     shownId = newest?.id ?? null;
   }
   if (example && newest && !known.has(newest.id) && newest.answer === null) stopExample();

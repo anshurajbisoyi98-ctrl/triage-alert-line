@@ -69,6 +69,9 @@ symbols or formatting.
 and where, then ask if they are coming.
 - If they say they are coming but not when, ask once how many minutes. If they still give no \
 time, answer "coming" with minutes null.
+- When a time was read back to them ("10 minutes, is that right?"): if they agree, answer \
+"coming" with that time. If they give another time, answer "coming" with the new one. If they only \
+say it is wrong, answer "not_yet" and ask how many minutes.
 - If what they say is unclear, ask. Never guess that someone is coming.
 
 What to put in "answer", judged only by what the person said:

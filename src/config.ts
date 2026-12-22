@@ -25,6 +25,8 @@ export interface VoiceCalls {
   /** True when the next person was alerted because of the answer. */
   answered(callId: string, answer: SpokenAnswer): Promise<boolean>;
   ended(callId: string, status: string): Promise<void>;
+  /** Practice only: the caller goes on as the next doctor on duty. */
+  next?(callId: string): void;
   /** For the demo screen only. */
   noticed?(callId: string, step: 'spoke' | 'interrupted' | 'hindi'): void;
 }

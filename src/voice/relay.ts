@@ -5,12 +5,14 @@ import { WebSocket, WebSocketServer } from 'ws';
 import { z } from 'zod';
 import type { Config, VoiceCalls } from '../config.ts';
 import type { Brain, CallContext, SpokenAnswer, Turn } from './brain.ts';
-import { plainAnswer } from './plain.ts';
+import { plainAnswer, yesOrNo } from './plain.ts';
 import { MAX_CALL_SECONDS, validSignature } from './twilio.ts';
 import { noted, WORDS, type Language } from './words.ts';
 
 const PATH = '/voice/relay';
 const REPLY_MS = 10_000;
+/** How long the offer to go on as the next doctor stands, reading it out included. */
+const OFFER_MS = 30_000;
 
 export const PRACTICE: CallContext = {
   what: 'RED patient waiting for a doctor',
@@ -70,6 +72,11 @@ function converse(ws: WebSocket, calls: VoiceCalls | null, brain: Brain): void {
   /** Raised whenever the person speaks or interrupts: work for an older turn is dropped. */
   let turn = 0;
   let current: AbortController | null = null;
+  /** A spoken time that was read back and not confirmed yet. */
+  let check: { answer: SpokenAnswer; heard: boolean } | null = null;
+  /** Practice: from the first doctor, to the offer, to the next doctor. */
+  let part: 'first' | 'offer' | 'next' = 'first';
+  let offer: NodeJS.Timeout | undefined;
 
   const send = (m: object) => {
     if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(m));
@@ -84,6 +91,7 @@ function converse(ws: WebSocket, calls: VoiceCalls | null, brain: Brain): void {
     done = true;
     drop();
     clearTimeout(limit);
+    clearTimeout(offer);
     send({ type: 'end', handoffData: JSON.stringify({ say, language }) });
   };
   const limit = setTimeout(() => end(WORDS[language].timeUp), (MAX_CALL_SECONDS - 15) * 1000);
@@ -91,8 +99,17 @@ function converse(ws: WebSocket, calls: VoiceCalls | null, brain: Brain): void {
   const finish = async (a: SpokenAnswer, ctx: CallContext) => {
     done = true;
     drop();
+    check = null;
     try {
       const passedOn = callId !== null && calls !== null && (await calls.answered(callId, a));
+      const open = ws.readyState === WebSocket.OPEN;
+      if (open && ctx.practice && a.answer === 'CANNOT_COME' && part === 'first') {
+        done = false;
+        part = 'offer';
+        offer = setTimeout(() => end(WORDS[language].goodbye), OFFER_MS);
+        send({ type: 'text', token: WORDS[language].offerNext, last: true });
+        return;
+      }
       end(closing(a, ctx, passedOn));
     } catch (e) {
       console.error(`[voice] answer not saved: ${(e as Error).name}`);
@@ -100,14 +117,38 @@ function converse(ws: WebSocket, calls: VoiceCalls | null, brain: Brain): void {
     }
   };
 
+  const asNext = async () => {
+    const ctx = await ready;
+    if (!ctx || done || part !== 'offer') return;
+    part = 'next';
+    clearTimeout(offer);
+    history.length = 0;
+    if (callId !== null) calls?.next?.(callId);
+    send({ type: 'text', token: WORDS[language].nextGreeting(ctx), last: true });
+  };
+
+  const ask = (question: string) => {
+    history.push({ role: 'assistant', content: question });
+    send({ type: 'text', token: question, last: true });
+  };
+
   const onSpeech = async (text: string) => {
+    // Only the key goes on: a late "sorry" must neither start the next part nor end the call.
+    if (part === 'offer') return;
     drop();
+    const checked = check;
+    check = null;
     if (callId !== null) calls?.noticed?.(callId, 'spoke');
     const mine = turn;
     const ctx = await ready;
     if (done || mine !== turn) return;
     if (!ctx) return end(`This alert was not found. ${SCREEN} Goodbye.`);
     history.push({ role: 'user', content: text });
+    if (checked?.heard) {
+      const meant = yesOrNo(text, language);
+      if (meant === 'yes') return finish(checked.answer, ctx);
+      if (meant === 'no') return ask(WORDS[language].when);
+    }
     const abort = (current = new AbortController());
     let spoken = '';
     let answer: SpokenAnswer | null = null;
@@ -127,7 +168,8 @@ function converse(ws: WebSocket, calls: VoiceCalls | null, brain: Brain): void {
       console.error(`[voice] reply failed: ${(e as Error).name}`);
       const { keypad, when } = WORDS[language];
       const before = history.at(-2);
-      const askedWhen = before?.role === 'assistant' && before.content.includes(when);
+      const askedWhen =
+        checked !== null || (before?.role === 'assistant' && before.content.includes(when));
       // Without the AI, only an answer that is clear by itself counts.
       answer = spoken ? null : plainAnswer(text, language, askedWhen);
       if (answer?.answer === 'COMING' && answer.minutes === null && !askedWhen) {
@@ -140,13 +182,22 @@ function converse(ws: WebSocket, calls: VoiceCalls | null, brain: Brain): void {
       }
     }
     if (done || mine !== turn) return;
-    if (answer) return finish(answer, ctx);
     current = null;
+    if (answer) {
+      const { minutes } = answer;
+      const sure = !minutes || minutes === checked?.answer.minutes;
+      // Someone who hung up can no longer be asked.
+      if (sure || ws.readyState !== WebSocket.OPEN) return finish(answer, ctx);
+      check = { answer, heard: true };
+      return ask(WORDS[language].check(minutes));
+    }
     if (spoken) history.push({ role: 'assistant', content: spoken });
     send({ type: 'text', token: '', last: true });
   };
 
   const onInterrupt = (heard: string) => {
+    // A "yeah" that began before the time was read out does not confirm it.
+    if (check && !heard.includes(String(check.answer.minutes))) check.heard = false;
     if (callId !== null) calls?.noticed?.(callId, 'interrupted');
     if (current) drop();
     else if (history.at(-1)?.role === 'assistant') history.pop();
@@ -162,6 +213,7 @@ function converse(ws: WebSocket, calls: VoiceCalls | null, brain: Brain): void {
     const hindi: CallContext = { ...ctx, language };
     ready = Promise.resolve(hindi);
     history.length = 0;
+    check = null;
     if (callId !== null) calls?.noticed?.(callId, 'hindi');
     send({
       type: 'language',
@@ -172,7 +224,12 @@ function converse(ws: WebSocket, calls: VoiceCalls | null, brain: Brain): void {
       transcriptionProvider: 'Deepgram',
       speechModel: 'nova-3-general',
     });
-    send({ type: 'text', token: WORDS.hi.greeting(hindi), last: true });
+    const token = {
+      first: WORDS.hi.greeting(hindi),
+      offer: WORDS.hi.offerNext,
+      next: WORDS.hi.nextGreeting(hindi),
+    }[part];
+    send({ type: 'text', token, last: true });
   };
 
   const onMessage = async (raw: string) => {
@@ -187,8 +244,11 @@ function converse(ws: WebSocket, calls: VoiceCalls | null, brain: Brain): void {
       onInterrupt(m.utteranceUntilInterrupt ?? '');
     } else if (m.type === 'dtmf' && (m.digit === '1' || m.digit === '2')) {
       const ctx = await ready;
-      if (!ctx || done) return;
-      await finish({ answer: m.digit === '1' ? 'COMING' : 'CANNOT_COME', minutes: null }, ctx);
+      if (!ctx || done || part === 'offer') return;
+      const coming = check?.answer ?? { answer: 'COMING', minutes: null };
+      await finish(m.digit === '1' ? coming : { answer: 'CANNOT_COME', minutes: null }, ctx);
+    } else if (m.type === 'dtmf' && m.digit === '4') {
+      await asNext();
     } else if (m.type === 'dtmf' && m.digit === '3') {
       await toHindi();
     }
@@ -201,6 +261,14 @@ function converse(ws: WebSocket, calls: VoiceCalls | null, brain: Brain): void {
   // A reply in progress may still hold the answer of someone who spoke and hung up.
   ws.on('close', () => {
     clearTimeout(limit);
-    if (callId !== null) void calls?.ended(callId, 'completed').catch(log);
+    clearTimeout(offer);
+    const id = callId;
+    if (id === null || calls === null) return;
+    // They said when they are coming and hung up on the check: that still counts.
+    const kept = check ? calls.answered(id, check.answer) : Promise.resolve();
+    void kept
+      .catch(log)
+      .then(() => calls.ended(id, 'completed'))
+      .catch(log);
   });
 }

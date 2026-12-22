@@ -14,18 +14,24 @@ const MAX_STEPS = 30;
 const MAX_VIEWERS = 200;
 /** Every call costs money, and anyone can dial the number. */
 const HOUR = 60 * 60_000;
-const MAX_PER_HOUR = 20;
+const MAX_PER_HOUR = 60;
 const MAX_PER_DAY = 80;
-const MAX_PER_CALLER = 8; // an hour
+const MAX_PER_CALLER = 20; // an hour
 
-type Step = 'phone' | 'spoke' | 'interrupted' | 'hindi' | SpokenAnswer['answer'];
+type Step = 'phone' | 'spoke' | 'interrupted' | 'hindi' | 'next' | SpokenAnswer['answer'];
 
-interface PracticeCall {
+/** What one doctor said. */
+interface Part {
+  answer: SpokenAnswer['answer'] | null;
+  minutes: number | null;
+}
+
+interface PracticeCall extends Part {
   id: string;
   token: number;
   startedAt: number;
-  answer: SpokenAnswer['answer'] | null;
-  minutes: number | null;
+  /** The same caller, going on as the next doctor. */
+  next: Part | null;
   steps: { step: Step; at: number }[];
 }
 
@@ -63,6 +69,7 @@ export class Board implements VoiceCalls {
       startedAt: at,
       answer: null,
       minutes: null,
+      next: null,
       steps: [{ step: 'phone', at }],
     };
     this.#calls = [call, ...this.#calls].slice(0, KEEP);
@@ -80,23 +87,35 @@ export class Board implements VoiceCalls {
   /** As in the hospital: an answer that arrives just after they hung up replaces "no answer". */
   async answered(callId: string, a: SpokenAnswer): Promise<boolean> {
     const call = this.#find(callId);
-    if (!call || (call.answer !== null && call.answer !== 'NO_ANSWER')) return false;
+    if (!call) return false;
+    const part = call.next ?? call;
+    if (part.answer !== null && part.answer !== 'NO_ANSWER') return false;
     call.steps = call.steps.filter((s) => s.step !== 'NO_ANSWER');
-    call.answer = a.answer;
-    call.minutes = a.minutes;
+    part.answer = a.answer;
+    part.minutes = a.minutes;
     this.#add(call, a.answer);
     return a.answer !== 'COMING';
   }
 
   async ended(callId: string): Promise<void> {
-    if (this.#find(callId)?.answer === null) {
+    const call = this.#find(callId);
+    if (call && (call.next ?? call).answer === null) {
       await this.answered(callId, { answer: 'NO_ANSWER', minutes: null });
     }
   }
 
+  next(callId: string): void {
+    const call = this.#find(callId);
+    if (call?.answer !== 'CANNOT_COME' || call.next) return;
+    call.next = { answer: null, minutes: null };
+    this.#add(call, 'next');
+  }
+
   noticed(callId: string, step: 'spoke' | 'interrupted' | 'hindi'): void {
     const call = this.#find(callId);
-    if (call?.answer === null && call.steps.length < MAX_STEPS) this.#add(call, step);
+    if (call && (call.next ?? call).answer === null && call.steps.length < MAX_STEPS) {
+      this.#add(call, step);
+    }
   }
 
   /** What the screen shows. Times are ages, so that the viewer's clock does not matter. */
@@ -109,6 +128,7 @@ export class Board implements VoiceCalls {
       age: now - c.startedAt,
       answer: c.answer,
       minutes: c.minutes,
+      next: c.next,
       steps: c.steps.map((s) => ({ step: s.step, after: s.at - c.startedAt })),
     }));
   }

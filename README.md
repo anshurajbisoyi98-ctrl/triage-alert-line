@@ -4,7 +4,9 @@
 
 Dial **+1 747 836 1542** and play the doctor on duty. The emergency is made up and changes nothing in a hospital.
 
-Keep the **live demo screen** open while you talk. It is the start page of the running server, and it shows your answer arriving and the alert moving to the next doctor. If you can't call, it can play an example. **Projector view** fills a big screen with the token board.
+- **Live board.** Keep the start page of the running server open while you talk. It shows your answer arriving and the alert moving to the next doctor. If you can't call, it can play an example. **Projector view** fills a big screen.
+- **Hindi.** Press **3** and the call goes on in Hindi. (No native speaker has checked the Hindi yet.)
+- **Both doctors in one call.** Say you can't come, then press **4** to answer as the next doctor on duty.
 
 ## Why
 
@@ -14,13 +16,12 @@ This agent rings the person on duty, says which token is waiting and where, and 
 
 ## Try saying
 
-- "Yes, I'll be there in ten minutes."
+- "Yes, I'll be there in ten minutes." (It asks if ten is right, because "fifteen" and "fifty" sound alike on a phone.)
 - "Yes." (It asks when.)
 - "Sorry, say that again?"
-- "I'm in surgery, I can't come."
+- "I'm in surgery, I can't come." (Then press **4** to be the next doctor.)
 - "What medicine should I give?" (It refuses: it never gives medical advice.)
 - Talk over it at any time, or press **1** for coming and **2** for can't come.
-- Press **3** and it goes on in Hindi. (The Hindi has not been checked by a native speaker yet.)
 
 ## How it works
 
@@ -49,6 +50,10 @@ flowchart LR
 | `public/`        | The website with the live token board. `src/board.ts` feeds it and stands in for the hospital system.                                         |
 | `test/`          | Tests with a stand-in for Groq.                                                                                                               |
 | `hospital-side/` | For reading only: the code in the hospital system that places real calls and moves to the next person. That system is not in this repository. |
+
+## Next idea
+
+If someone says they are coming and does not arrive in time, ring them again or alert the next person.
 
 This is a draft that uses made-up data. It is not approved for clinical use.
 

@@ -55,7 +55,7 @@
                 <div class="slot" aria-hidden="true"></div>
                 <div>
                   <h3>Next doctor on duty</h3>
-                  <p class="who">Made up, nobody is called</p>
+                  <p class="who" id="second-who">Made up, nobody is called</p>
                   <p class="status" id="second-status"></p>
                 </div>
               </div>
@@ -120,7 +120,9 @@
             <p>The ward sees on its screen that help is coming, and when.</p>
           </div>
         </div>
-        <p class="aside">This demo calls nobody else. The next doctor is made up.</p>
+        <p class="aside">
+          This demo calls nobody else. After "I can't come", press 4 to answer as the next doctor.
+        </p>
       </section>
 
       <section class="directory">
@@ -128,11 +130,11 @@
         <dl>
           <div>
             <dt>"I'm in surgery, I can't come"</dt>
-            <dd>The alert moves to the next doctor</dd>
+            <dd>The alert moves to the next doctor. Press 4 to answer as them</dd>
           </div>
           <div>
             <dt>"Yes, ten minutes"</dt>
-            <dd>The board shows when you will arrive</dd>
+            <dd>It checks the time with you, and the board shows when you will arrive</dd>
           </div>
           <div>
             <dt>"What medicine should I give?"</dt>
