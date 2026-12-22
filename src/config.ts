@@ -17,10 +17,14 @@ export const configSchema = z.object({
 
 export type Config = z.infer<typeof configSchema>;
 
-/** The hospital's side of a real alert call. The practice line runs without it. */
+/** The hospital's side of an alert call. On the practice line, board.ts plays this part. */
 export interface VoiceCalls {
+  /** Someone dialled in without a real alert. Returns the id of a made-up one, or null when there were too many. */
+  start?(from?: string): string | null;
   context(callId: string): Promise<CallContext | null>;
   /** True when the next person was alerted because of the answer. */
   answered(callId: string, answer: SpokenAnswer): Promise<boolean>;
   ended(callId: string, status: string): Promise<void>;
+  /** For the demo screen only. */
+  noticed?(callId: string, step: 'spoke' | 'interrupted' | 'hindi'): void;
 }

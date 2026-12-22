@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Triage Alert Line: are you coming?</title>
+    <meta
+      name="description"
+      content="Call the line, play the doctor on duty, and watch the alert react to your answer."
+    />
+    <link rel="icon" href="icon.svg" type="image/svg+xml" />
+    <link rel="preload" href="fonts/anek-latin.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="stylesheet" href="screen.css" />
+    <script type="module" src="screen.js"></script>
+  </head>
+  <body>
+    <header>
+      <strong>Triage Alert Line</strong>
+      <span>Demo. Every patient here is made up.</span>
+      <span id="link" role="status"></span>
+    </header>
+
+    <main>
+      <h1>An urgent patient is waiting. <em>Are you coming?</em></h1>
+
+      <section class="hero" aria-label="Live demo">
+        <div class="call">
+          <p>Call and play the doctor on duty. The board shows what your answer does.</p>
+          <a class="number" href="tel:+17478361542">+1 747 836 1542</a>
+          <div class="dial">
+            <img src="call.svg" width="104" height="104" alt="QR code that dials the number" />
+            <p>Scan it with your phone, and keep this page open.</p>
+          </div>
+          <div class="actions">
+            <button id="example" type="button">Can't call? Watch an example</button>
+            <button id="projector" type="button">Projector view</button>
+          </div>
+        </div>
+        <div class="show">
+          <div class="board" id="board" aria-label="The alert">
+            <div class="top">
+              <p><b class="tier">RED</b> Emergency <span lang="hi">आपातकालीन</span></p>
+              <p class="clock"><b id="clock">0:00</b> <span id="clock-label"></span></p>
+            </div>
+            <div class="rows" id="chain">
+              <div class="row" id="first">
+                <div class="slot" aria-hidden="true"></div>
+                <div>
+                  <h3>Doctor on duty</h3>
+                  <p class="who">The caller</p>
+                  <p class="status" id="first-status"></p>
+                </div>
+              </div>
+              <div class="row" id="second">
+                <div class="slot" aria-hidden="true"></div>
+                <div>
+                  <h3>Next doctor on duty</h3>
+                  <p class="who">Made up, nobody is called</p>
+                  <p class="status" id="second-status"></p>
+                </div>
+              </div>
+              <!-- The alert itself: it sits beside whoever has to act. -->
+              <div class="alert" id="alert">
+                <span>Token <span lang="hi">टोकन</span></span>
+              </div>
+            </div>
+            <p class="note" id="note" role="status"></p>
+            <p class="wall">Dial <b>+1 747 836 1542</b> and play the doctor on duty</p>
+          </div>
+          <div class="log" id="log" hidden>
+            <h2>What happened on this call</h2>
+            <ol id="steps"></ol>
+            <p>Only events are shown, never the caller's words or number.</p>
+          </div>
+          <div class="log" id="others-box" hidden>
+            <h2>Other recent calls</h2>
+            <p>The agent says your token number at the start of the call.</p>
+            <ul id="others"></ul>
+          </div>
+        </div>
+      </section>
+
+      <!-- The red line on a hospital floor. screen.js draws it and moves the token along it. -->
+      <section class="story" id="story">
+        <svg class="line" id="line" aria-hidden="true">
+          <path />
+          <path class="done" />
+        </svg>
+        <div class="token" id="token" aria-hidden="true"></div>
+        <div class="lane" id="lane-1">
+          <p class="plate">Doctor on duty</p>
+          <div class="stop">
+            <h3>The phone rings</h3>
+            <blockquote>
+              "RED patient waiting for a doctor, token 42, Emergency. Are you coming, and in how
+              many minutes?"
+            </blockquote>
+          </div>
+          <div class="stop">
+            <h3>The doctor answers</h3>
+            <blockquote>"I'm in surgery, I can't come."</blockquote>
+          </div>
+        </div>
+        <div class="why">
+          <h2>If you can't come, the alert moves on.</h2>
+          <p>
+            In a busy hospital an urgent patient can wait for hours because the one person who was
+            told never saw the message. This agent asks for an answer, and acts on it.
+          </p>
+        </div>
+        <div class="lane" id="lane-2">
+          <p class="plate">Next doctor on duty</p>
+          <div class="stop">
+            <h3>The next phone rings at once</h3>
+            <p>It does not wait for a timer. Hanging up or not answering moves the alert too.</p>
+          </div>
+          <div class="stop">
+            <h3>Someone is coming</h3>
+            <blockquote>"Yes, ten minutes."</blockquote>
+            <p>The ward sees on its screen that help is coming, and when.</p>
+          </div>
+        </div>
+        <p class="aside">This demo calls nobody else. The next doctor is made up.</p>
+      </section>
+
+      <section class="directory">
+        <h2>Try saying</h2>
+        <dl>
+          <div>
+            <dt>"I'm in surgery, I can't come"</dt>
+            <dd>The alert moves to the next doctor</dd>
+          </div>
+          <div>
+            <dt>"Yes, ten minutes"</dt>
+            <dd>The board shows when you will arrive</dd>
+          </div>
+          <div>
+            <dt>"What medicine should I give?"</dt>
+            <dd>It refuses to give medical advice</dd>
+          </div>
+          <div>
+            <dt>Talk over it</dt>
+            <dd>It stops and listens</dd>
+          </div>
+          <div>
+            <dt>Press 3</dt>
+            <dd>It asks in Hindi: <span lang="hi">क्या आप आ रहे हैं, और कितने मिनट में?</span></dd>
+          </div>
+        </dl>
+      </section>
+
+      <section class="rules">
+        <h2>Asking is its whole job.</h2>
+        <dl>
+          <dt>Who is urgent, and who is next</dt>
+          <dd>Fixed rules in the hospital system decide. The AI has no say in it.</dd>
+          <dt>What it knows</dt>
+          <dd>A token number and a department. It is never given a patient's name.</dd>
+          <dt>What it can record</dt>
+          <dd>Coming, can't come, or no answer. If a reply is unclear, it is told to ask again.</dd>
+          <dt>If the AI fails</dt>
+          <dd>
+            A second model is asked. After that, 1 on the keypad means coming and 2 means can't.
+          </dd>
+        </dl>
+      </section>
+
+      <section class="close">
+        <h2>Your phone is the demo.</h2>
+        <a class="number" href="tel:+17478361542">+1 747 836 1542</a>
+        <img src="call.svg" width="168" height="168" alt="QR code that dials the number" />
+      </section>
+    </main>
+
+    <footer>
+      A draft for a hackathon, not approved for clinical use.
+      <a href="https://github.com/anshurajbisoyi98-ctrl/triage-alert-line">See the code</a>
+    </footer>
+  </body>
+</html>

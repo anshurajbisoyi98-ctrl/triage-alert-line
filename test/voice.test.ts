@@ -4,8 +4,10 @@ import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import express from 'express';
 import { WebSocket } from 'ws';
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { Board } from '../src/board.ts';
 import { GroqBrain, type Brain, type SpokenAnswer, type Turn } from '../src/voice/brain.ts';
+import { plainAnswer } from '../src/voice/plain.ts';
 import { attachRelay } from '../src/voice/relay.ts';
 import { voiceRouter } from '../src/voice/routes.ts';
 
@@ -112,6 +114,220 @@ describe('the practice line', () => {
     c.send({ type: 'dtmf', digit: '2' });
     expect(await c.end()).toContain('cannot come');
   });
+
+  it('understands a clear answer by itself when the AI fails', async () => {
+    const down = () => Promise.reject(new Error('down'));
+    script = [down, down];
+    const c = await connect();
+    c.send(speech("Okay, I'm coming."));
+    await c.until(() => c.messages.some((m) => m.token?.includes('How many minutes')));
+    c.send(speech('Ten minutes.'));
+    expect(await c.end()).toContain('coming in about 10 minutes');
+  });
+});
+
+describe('clear answers without the AI', () => {
+  const coming = (minutes: number | null) => ({ answer: 'COMING', minutes });
+  const cannot = { answer: 'CANNOT_COME', minutes: null };
+
+  it.each([
+    ["I'll be there in 10 minutes.", coming(10)],
+    ['Yes, I’m coming in about fifteen minutes', coming(15)],
+    ["I'm on my way", coming(null)],
+    ["Sorry, I can't come.", cannot],
+    ["I'm in surgery, I can't come.", cannot],
+  ])('%s', (text, answer) => {
+    expect(plainAnswer(text, 'en', false)).toEqual(answer);
+  });
+
+  it.each([
+    ['दस मिनट में आ रहा हूँ।', coming(10)],
+    ['मैं 5 मिनट में आ रही हूं', coming(5)],
+    ['मैं नहीं आ सकता', cannot],
+  ])('%s', (text, answer) => {
+    expect(plainAnswer(text, 'hi', false)).toEqual(answer);
+  });
+
+  it.each([
+    "I'm not coming in 10 minutes",
+    "I'm coming in 10 minutes if I can",
+    "Maybe I'm coming",
+    "I can't come in 10 minutes, but I'm coming in 20",
+    "I can't come now",
+    'Is he coming in 10 minutes?',
+    "I'm coming in 900 minutes",
+    'yes',
+    'no',
+    'ten minutes',
+    'constructor minutes',
+  ])('leaves "%s" to the keypad', (text) => {
+    expect(plainAnswer(text, 'en', false)).toBeNull();
+  });
+
+  it('takes a time alone only as the answer to "how many minutes?"', () => {
+    expect(plainAnswer('about 10 minutes', 'en', true)).toEqual(coming(10));
+    expect(plainAnswer('not 10 minutes', 'en', true)).toBeNull();
+    expect(plainAnswer('दस मिनट', 'hi', true)).toEqual(coming(10));
+  });
+});
+
+describe('the demo screen', () => {
+  const setup = async () => {
+    let now = 0;
+    const board = new Board(() => now);
+    const app = express();
+    app.use('/voice', voiceRouter(config, board));
+    app.use(board.router());
+    const server = createServer(app);
+    const brain: Brain = { reply: async () => null };
+    attachRelay(server, config, board, brain);
+    await new Promise<void>((r) => server.listen(0, r));
+    const at = `localhost:${(server.address() as AddressInfo).port}`;
+    const signed = (url: string) => ({ headers: { 'X-Twilio-Signature': sign(url) } });
+    const dial = async () => {
+      const res = await fetch(`http://${at}/voice/answer`, {
+        method: 'POST',
+        ...signed(`${HOST}/voice/answer`),
+      });
+      const xml = await res.text();
+      const call = /name="call" value="([^"]+)"/.exec(xml)![1]!;
+      const ws = new WebSocket(
+        `ws://${at}/voice/relay`,
+        signed('wss://voice.example.test/voice/relay'),
+      );
+      const messages: string[] = [];
+      ws.on('message', (m) => messages.push(String(m)));
+      await new Promise((ok, no) => ws.once('open', ok).once('error', no));
+      const send = (m: object) => ws.send(JSON.stringify(m));
+      send({ type: 'setup', customParameters: { call } });
+      return { xml, ws, send, messages };
+    };
+    const until = (test: () => void) => vi.waitFor(test, { timeout: 2000 });
+    const close = () => {
+      server.closeAllConnections();
+      server.close();
+    };
+    return { at, board, dial, until, close, tick: (ms: number) => (now += ms) };
+  };
+
+  it('shows the token the caller hears, and the alert moving on when they cannot come', async () => {
+    const t = await setup();
+    const c = await t.dial();
+    const [shown] = t.board.snapshot();
+    expect(c.xml).toContain(`token ${shown!.token},`);
+    t.tick(7000);
+    c.send({ type: 'interrupt', utteranceUntilInterrupt: 'This is' });
+    c.send({ type: 'dtmf', digit: '2' });
+    await t.until(() =>
+      expect(t.board.snapshot()[0]).toMatchObject({
+        answer: 'CANNOT_COME',
+        steps: [
+          { step: 'phone', after: 0 },
+          { step: 'interrupted', after: 7000 },
+          { step: 'CANNOT_COME', after: 7000 },
+        ],
+      }),
+    );
+    await t.until(() => expect(c.messages.join()).toContain('This was a practice call'));
+    t.close();
+  });
+
+  it('moves on when the caller hangs up without an answer', async () => {
+    const t = await setup();
+    const c = await t.dial();
+    c.send({ type: 'prompt', voicePrompt: 'my secret words', last: true });
+    await t.until(() => expect(c.messages.length).toBeGreaterThan(0));
+    c.ws.close();
+    await t.until(() => expect(t.board.snapshot()[0]!.answer).toBe('NO_ANSWER'));
+    expect(JSON.stringify(t.board.snapshot())).not.toContain('secret');
+    t.close();
+  });
+
+  it('keeps an answer that arrives just after they hung up, and never changes a given one', async () => {
+    const board = new Board();
+    const id = board.start()!;
+    await board.ended(id);
+    await board.answered(id, { answer: 'COMING', minutes: 5 });
+    await board.answered(id, { answer: 'CANNOT_COME', minutes: null });
+    await board.ended(id);
+    expect(board.snapshot()[0]).toMatchObject({ answer: 'COMING', minutes: 5 });
+    expect(board.snapshot()[0]!.steps.map((s) => s.step)).toEqual(['phone', 'COMING']);
+  });
+
+  it('goes on in Hindi when the caller presses 3', async () => {
+    const t = await setup();
+    const c = await t.dial();
+    expect(c.xml).toContain('For Hindi, press 3');
+    expect(c.xml).toContain('reportInputDuringAgentSpeech="dtmf"');
+    c.send({ type: 'dtmf', digit: '3' });
+    await t.until(() => expect(c.messages).toHaveLength(2));
+    expect(JSON.parse(c.messages[0]!)).toMatchObject({ type: 'language', ttsLanguage: 'hi-IN' });
+    expect(c.messages[1]).toContain(`टोकन ${t.board.snapshot()[0]!.token}`);
+    c.send({ type: 'dtmf', digit: '2' });
+    await t.until(() => expect(c.messages).toHaveLength(3));
+    const { handoffData } = JSON.parse(c.messages[2]!) as { handoffData: string };
+    expect(JSON.parse(handoffData)).toMatchObject({ language: 'hi' });
+    const HandoffData = handoffData;
+    const url = `${HOST}/voice/done`;
+    const done = await fetch(`http://${t.at}/voice/done`, {
+      method: 'POST',
+      headers: { 'X-Twilio-Signature': sign(`${url}HandoffData${HandoffData}`) },
+      body: new URLSearchParams({ HandoffData }),
+    });
+    expect(await done.text()).toMatch(/Google\.hi-IN.*नहीं आ सकते/);
+    t.close();
+  });
+
+  it('stops taking calls when there are too many in an hour', async () => {
+    const t = await setup();
+    for (let i = 0; i < 20; i++) t.board.start(`caller ${i}`);
+    await expect(t.dial()).rejects.toThrow();
+    t.tick(61 * 60_000);
+    expect((await t.dial()).xml).toContain('practice call');
+    t.close();
+  });
+
+  it('does not let one caller use up the line', () => {
+    const board = new Board();
+    for (let i = 0; i < 8; i++) expect(board.start('+15550001')).not.toBeNull();
+    expect(board.start('+15550001')).toBeNull();
+    expect(board.start('+15550002')).not.toBeNull();
+  });
+
+  it('ends a call that never reached the conversation', () => {
+    vi.useFakeTimers();
+    const board = new Board();
+    board.start();
+    vi.advanceTimersByTime(4 * 60_000);
+    expect(board.snapshot()[0]!.answer).toBe('NO_ANSWER');
+    vi.useRealTimers();
+  });
+
+  it('makes room for a new viewer when every place is taken', async () => {
+    const t = await setup();
+    const feeds = [];
+    for (let i = 0; i < 201; i++)
+      feeds.push((await fetch(`http://${t.at}/events`)).body!.getReader());
+    await feeds[0]!.read();
+    expect((await feeds[0]!.read()).done).toBe(true);
+    expect(new TextDecoder().decode((await feeds[200]!.read()).value)).toContain('data:');
+    t.close();
+  });
+
+  it('sends changes to people watching, and forgets old calls', async () => {
+    const t = await setup();
+    const feed = (await fetch(`http://${t.at}/events`)).body!.getReader();
+    const next = async () => new TextDecoder().decode((await feed.read()).value);
+    expect(await next()).toBe('data: []\n\n');
+    t.board.start();
+    expect(await next()).toContain('"answer":null');
+    for (let i = 0; i < 9; i++) t.board.start(`caller ${i}`);
+    expect(new Set(t.board.snapshot().map((c) => c.token)).size).toBe(6);
+    t.tick(31 * 60_000);
+    expect(t.board.snapshot()).toEqual([]);
+    await feed.cancel();
+    t.close();
+  });
 });
 
 describe('Groq', () => {
@@ -167,6 +383,14 @@ describe('Groq', () => {
     );
     expect(await ask()).toEqual({ answer: 'CANNOT_COME', minutes: null });
     expect(bodies.map((b) => b.model)).toEqual(['openai/gpt-oss-120b', 'openai/gpt-oss-20b']);
+  });
+
+  it('does not make the caller wait for a model that is over its limit', async () => {
+    const no = reply({ answer: 'cannot_come', minutes: null, say: '' });
+    const { ask, bodies } = brainWith(429, no, no);
+    await ask();
+    await ask();
+    expect(bodies.map((b) => b.model.slice(-4))).toEqual(['120b', '-20b', '-20b']);
   });
 
   it('asks the second model once more when its reply is refused', async () => {

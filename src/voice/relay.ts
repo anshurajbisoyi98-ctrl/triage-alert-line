@@ -5,7 +5,9 @@ import { WebSocket, WebSocketServer } from 'ws';
 import { z } from 'zod';
 import type { Config, VoiceCalls } from '../config.ts';
 import type { Brain, CallContext, SpokenAnswer, Turn } from './brain.ts';
+import { plainAnswer } from './plain.ts';
 import { MAX_CALL_SECONDS, validSignature } from './twilio.ts';
+import { noted, WORDS, type Language } from './words.ts';
 
 const PATH = '/voice/relay';
 const REPLY_MS = 10_000;
@@ -26,39 +28,19 @@ const messageSchema = z.object({
   digit: z.string().optional(),
 });
 
-const KEYPAD =
-  'Sorry, I could not follow that. Please press 1 if you are coming, or 2 if you cannot come.';
 const SCREEN = 'Please open the Alerts screen.';
 
-function closing(a: SpokenAnswer, practice: boolean, passedOn: boolean): string {
-  const when =
-    a.minutes === null
-      ? ''
-      : a.minutes === 0
-        ? ' now'
-        : ` in about ${a.minutes} ${a.minutes === 1 ? 'minute' : 'minutes'}`;
-  const noted = {
-    COMING: `Thank you. I have noted that you are coming${when}.`,
-    CANNOT_COME: 'Thank you. I have noted that you cannot come.',
-    NO_ANSWER: 'I have noted that nobody answered.',
-  }[a.answer];
-  if (practice) {
-    const real =
-      a.answer === 'COMING'
-        ? 'the ward would now see that on its screen'
-        : 'the next person on duty would be called now';
-    return `${noted} In a real alert, ${real}. This was a practice call, so nothing was changed. Goodbye.`;
-  }
-  if (a.answer === 'COMING') return `${noted} Goodbye.`;
+function closing(a: SpokenAnswer, ctx: CallContext, passedOn: boolean): string {
+  if (ctx.practice) return WORDS[ctx.language ?? 'en'].practiceClosing(a);
+  if (a.answer === 'COMING') return `${noted(a)} Goodbye.`;
   return passedOn
-    ? `${noted} The next person on duty is being alerted now. Goodbye.`
-    : `${noted} The alert stays open on the Alerts screen. Goodbye.`;
+    ? `${noted(a)} The next person on duty is being alerted now. Goodbye.`
+    : `${noted(a)} The alert stays open on the Alerts screen. Goodbye.`;
 }
 
 export function attachRelay(
   server: Server,
   config: Pick<Config, 'TWILIO_AUTH_TOKEN' | 'PUBLIC_URL'>,
-  /** Null on the stand-alone practice line, which knows no real alerts. */
   calls: VoiceCalls | null,
   brain: Brain,
 ): void {
@@ -83,6 +65,7 @@ function converse(ws: WebSocket, calls: VoiceCalls | null, brain: Brain): void {
   const history: Turn[] = [];
   let callId: string | null = null;
   let ready: Promise<CallContext | null> = Promise.resolve(null);
+  let language: Language = 'en';
   let done = false;
   /** Raised whenever the person speaks or interrupts: work for an older turn is dropped. */
   let turn = 0;
@@ -101,27 +84,25 @@ function converse(ws: WebSocket, calls: VoiceCalls | null, brain: Brain): void {
     done = true;
     drop();
     clearTimeout(limit);
-    send({ type: 'end', handoffData: JSON.stringify({ say }) });
+    send({ type: 'end', handoffData: JSON.stringify({ say, language }) });
   };
-  const limit = setTimeout(
-    () => end(`I have to end this call. ${SCREEN} Goodbye.`),
-    (MAX_CALL_SECONDS - 15) * 1000,
-  );
+  const limit = setTimeout(() => end(WORDS[language].timeUp), (MAX_CALL_SECONDS - 15) * 1000);
 
-  const finish = async (a: SpokenAnswer) => {
+  const finish = async (a: SpokenAnswer, ctx: CallContext) => {
     done = true;
     drop();
     try {
       const passedOn = callId !== null && calls !== null && (await calls.answered(callId, a));
-      end(closing(a, callId === null, passedOn));
+      end(closing(a, ctx, passedOn));
     } catch (e) {
       console.error(`[voice] answer not saved: ${(e as Error).name}`);
-      end(`Sorry, I could not save your answer. ${SCREEN} Goodbye.`);
+      end(WORDS[language].notSaved);
     }
   };
 
   const onSpeech = async (text: string) => {
     drop();
+    if (callId !== null) calls?.noticed?.(callId, 'spoke');
     const mine = turn;
     const ctx = await ready;
     if (done || mine !== turn) return;
@@ -144,21 +125,54 @@ function converse(ws: WebSocket, calls: VoiceCalls | null, brain: Brain): void {
     } catch (e) {
       if (done || mine !== turn) return;
       console.error(`[voice] reply failed: ${(e as Error).name}`);
-      spoken += spoken ? ` ${KEYPAD}` : KEYPAD;
-      send({ type: 'text', token: KEYPAD, last: false });
+      const { keypad, when } = WORDS[language];
+      const before = history.at(-2);
+      const askedWhen = before?.role === 'assistant' && before.content.includes(when);
+      // Without the AI, only an answer that is clear by itself counts.
+      answer = spoken ? null : plainAnswer(text, language, askedWhen);
+      if (answer?.answer === 'COMING' && answer.minutes === null && !askedWhen) {
+        answer = null;
+        spoken = when;
+        send({ type: 'text', token: when, last: false });
+      } else if (!answer) {
+        spoken += spoken ? ` ${keypad}` : keypad;
+        send({ type: 'text', token: keypad, last: false });
+      }
     }
     if (done || mine !== turn) return;
-    if (answer) return finish(answer);
+    if (answer) return finish(answer, ctx);
     current = null;
     if (spoken) history.push({ role: 'assistant', content: spoken });
     send({ type: 'text', token: '', last: true });
   };
 
   const onInterrupt = (heard: string) => {
+    if (callId !== null) calls?.noticed?.(callId, 'interrupted');
     if (current) drop();
     else if (history.at(-1)?.role === 'assistant') history.pop();
     else return;
     if (heard.trim()) history.push({ role: 'assistant', content: heard });
+  };
+
+  const toHindi = async () => {
+    const ctx = await ready;
+    if (!ctx?.practice || language === 'hi' || done) return;
+    drop();
+    language = 'hi';
+    const hindi: CallContext = { ...ctx, language };
+    ready = Promise.resolve(hindi);
+    history.length = 0;
+    if (callId !== null) calls?.noticed?.(callId, 'hindi');
+    send({
+      type: 'language',
+      ttsLanguage: 'hi-IN',
+      ttsProvider: 'Google',
+      voice: WORDS.hi.voice,
+      transcriptionLanguage: 'hi-IN',
+      transcriptionProvider: 'Deepgram',
+      speechModel: 'nova-3-general',
+    });
+    send({ type: 'text', token: WORDS.hi.greeting(hindi), last: true });
   };
 
   const onMessage = async (raw: string) => {
@@ -172,8 +186,11 @@ function converse(ws: WebSocket, calls: VoiceCalls | null, brain: Brain): void {
     } else if (m.type === 'interrupt') {
       onInterrupt(m.utteranceUntilInterrupt ?? '');
     } else if (m.type === 'dtmf' && (m.digit === '1' || m.digit === '2')) {
-      if (!(await ready) || done) return;
-      await finish({ answer: m.digit === '1' ? 'COMING' : 'CANNOT_COME', minutes: null });
+      const ctx = await ready;
+      if (!ctx || done) return;
+      await finish({ answer: m.digit === '1' ? 'COMING' : 'CANNOT_COME', minutes: null }, ctx);
+    } else if (m.type === 'dtmf' && m.digit === '3') {
+      await toHindi();
     }
   };
 
@@ -182,5 +199,8 @@ function converse(ws: WebSocket, calls: VoiceCalls | null, brain: Brain): void {
   ws.on('message', (raw) => void onMessage(String(raw)).catch(log));
   ws.on('error', log);
   // A reply in progress may still hold the answer of someone who spoke and hung up.
-  ws.on('close', () => clearTimeout(limit));
+  ws.on('close', () => {
+    clearTimeout(limit);
+    if (callId !== null) void calls?.ended(callId, 'completed').catch(log);
+  });
 }

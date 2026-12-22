@@ -10,8 +10,6 @@ services:
     envVars:
       - key: NODE_VERSION
         value: '26'
-      - key: PUBLIC_URL
-        sync: false
       - key: TWILIO_AUTH_TOKEN
         sync: false
       - key: GROQ_API_KEY

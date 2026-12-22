@@ -2,6 +2,7 @@
 // XML that Twilio reads.
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import type { Config } from '../config.ts';
+import { WORDS, type Language } from './words.ts';
 
 export type CallResult = { ok: true; sid: string } | { ok: false; code: string };
 
@@ -81,8 +82,6 @@ const xml = (s: string) =>
     (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' })[c]!,
   );
 
-const VOICE = 'en-US-Chirp3-HD-Aoede';
-
 /** Connect the call to our conversation. Without a call id it is the practice line. */
 export function conversationXml(publicUrl: string, greeting: string, callId: string | null) {
   const relay = `${publicUrl.replace(/^https/, 'wss')}/voice/relay`;
@@ -90,12 +89,12 @@ export function conversationXml(publicUrl: string, greeting: string, callId: str
   return (
     `<?xml version="1.0" encoding="UTF-8"?><Response>` +
     `<Connect action="${xml(publicUrl)}/voice/done">` +
-    `<ConversationRelay url="${xml(relay)}" ttsProvider="Google" voice="${VOICE}" ` +
-    `dtmfDetection="true" welcomeGreeting="${xml(greeting)}">${call}</ConversationRelay>` +
+    `<ConversationRelay url="${xml(relay)}" ttsProvider="Google" voice="${WORDS.en.voice}" ` +
+    `dtmfDetection="true" reportInputDuringAgentSpeech="dtmf" welcomeGreeting="${xml(greeting)}">${call}</ConversationRelay>` +
     `</Connect></Response>`
   );
 }
 
-export const sayXml = (text: string) =>
+export const sayXml = (text: string, language: Language = 'en') =>
   `<?xml version="1.0" encoding="UTF-8"?><Response>` +
-  `<Say voice="Google.${VOICE}">${xml(text)}</Say><Hangup/></Response>`;
+  `<Say voice="Google.${WORDS[language].voice}">${xml(text)}</Say><Hangup/></Response>`;
