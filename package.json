@@ -10,6 +10,7 @@
   },
   "scripts": {
     "start": "node --env-file-if-exists=.env src/server.ts",
+    "phrases": "node --env-file-if-exists=.env test/phrases.ts",
     "test": "vitest run",
     "typecheck": "tsc"
   },

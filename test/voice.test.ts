@@ -70,7 +70,9 @@ describe('the practice line', () => {
       fetch(`http://localhost:${port}/voice/answer`, { method: 'POST', headers });
     expect((await answer({})).status).toBe(403);
     const ok = await answer({ 'X-Twilio-Signature': sign(`${HOST}/voice/answer`) });
-    expect(await ok.text()).toContain('practice call');
+    const xml = await ok.text();
+    expect(xml).toContain('practice call');
+    expect(xml).toContain('hints="I can&apos;t come,');
     await expect(connect('wrong')).rejects.toThrow(/403/);
   });
 
@@ -129,6 +131,20 @@ describe('the practice line', () => {
     c.send(speech('No.'));
     await c.until(() => c.messages.some((m) => m.token === 'How many minutes until you arrive?'));
     expect(heard).toHaveLength(1);
+  });
+
+  it('reminds the caller of the keypad when a second turn brings no answer', async () => {
+    const again = async (say: (t: string) => void) => {
+      say('Are you coming?');
+      return null;
+    };
+    script = [again, again];
+    const c = await connect();
+    c.send(speech('hmm'));
+    await c.until(() => c.messages.filter((m) => m.last).length === 1);
+    expect(c.messages.some((m) => m.token?.includes('press 1'))).toBe(false);
+    c.send(speech('hmm'));
+    await c.until(() => c.messages.some((m) => m.token?.includes('press 1')));
   });
 
   it('does not check "now", or a time confirmed on the keypad', async () => {

@@ -82,6 +82,9 @@ const xml = (s: string) =>
     (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' })[c]!,
   );
 
+/** Only words for "no": a hint must never make "can't come" sound like "coming". */
+const HINTS = "I can't come,I cannot come,I'm in surgery";
+
 /** Connect the call to our conversation. Without a call id it is the practice line. */
 export function conversationXml(publicUrl: string, greeting: string, callId: string | null) {
   const relay = `${publicUrl.replace(/^https/, 'wss')}/voice/relay`;
@@ -90,7 +93,7 @@ export function conversationXml(publicUrl: string, greeting: string, callId: str
     `<?xml version="1.0" encoding="UTF-8"?><Response>` +
     `<Connect action="${xml(publicUrl)}/voice/done">` +
     `<ConversationRelay url="${xml(relay)}" ttsProvider="Google" voice="${WORDS.en.voice}" ` +
-    `dtmfDetection="true" reportInputDuringAgentSpeech="dtmf" welcomeGreeting="${xml(greeting)}">${call}</ConversationRelay>` +
+    `dtmfDetection="true" hints="${xml(HINTS)}" reportInputDuringAgentSpeech="dtmf" welcomeGreeting="${xml(greeting)}">${call}</ConversationRelay>` +
     `</Connect></Response>`
   );
 }

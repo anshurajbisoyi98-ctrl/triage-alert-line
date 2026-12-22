@@ -18,6 +18,8 @@ interface Words {
   nextGreeting(c: CallContext): string;
   goodbye: string;
   keypad: string;
+  /** Added when two turns in a row brought no answer, e.g. in a loud ward. */
+  remind: string;
   timeUp: string;
   notSaved: string;
   practiceClosing(a: SpokenAnswer): string;
@@ -44,6 +46,7 @@ const en: Words = {
   goodbye: 'This was a practice call, so nothing was changed. Goodbye.',
   keypad:
     'Sorry, I could not follow that. Please press 1 if you are coming, or 2 if you cannot come.',
+  remind: 'You can also press 1 if you are coming, or 2 if you cannot come.',
   timeUp: 'I have to end this call. Please open the Alerts screen. Goodbye.',
   notSaved: 'Sorry, I could not save your answer. Please open the Alerts screen. Goodbye.',
   practiceClosing: (a) =>
@@ -72,6 +75,7 @@ const hi: Words = {
     'आ रहे हैं तो 1 दबाएँ, नहीं आ सकते तो 2 दबाएँ।',
   goodbye: 'यह अभ्यास था, कुछ बदला नहीं गया। नमस्ते।',
   keypad: 'माफ़ कीजिए, मैं समझ नहीं पाई। आ रहे हैं तो 1 दबाएँ, नहीं आ सकते तो 2 दबाएँ।',
+  remind: 'आ रहे हैं तो 1 दबाएँ, नहीं आ सकते तो 2 दबाएँ।',
   timeUp: 'अब यह कॉल ख़त्म करनी होगी। नमस्ते।',
   notSaved: 'माफ़ कीजिए, आपका जवाब दर्ज नहीं हो सका। नमस्ते।',
   practiceClosing: (a) => {

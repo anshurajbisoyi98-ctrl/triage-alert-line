@@ -38,6 +38,7 @@ flowchart LR
 - **Real-time speech.** Twilio Conversation Relay turns speech into text and back.
 - **Interruptions.** When the caller talks over the agent, the reply in progress is dropped, and the agent remembers only what the caller actually heard.
 - **A narrow job for the AI.** It can end the call with one of three answers: "coming", "can't come" or "nobody there". The format of its answer is checked before it is used, and it is told to ask again when the answer is unclear. Fixed rules, not the AI, decide who is urgent and who is called next.
+- **The keypad always works.** Emergency rooms are loud, so 1 and 2 work at any moment, and the line reminds the caller of them when two turns bring no answer.
 - **It still works when the AI doesn't.** If the first model is busy or fails, a second is asked. If no model can be reached, the line still understands very clear answers, such as "I can't come" or "I'll be there in 10 minutes". Anything else is never guessed: the caller is asked to press 1 or 2.
 - **Privacy.** The agent knows only a token number and a department, never a name. The demo screen shows events, never the caller's words or number.
 - **Safety.** Every request must carry Twilio's signature. Calls end after 3 minutes, and the practice line limits how many calls it takes, in total and from one phone.
@@ -69,7 +70,9 @@ npm start
 
 In the Twilio Console, open your number and set **A call comes in** to Webhook, `<PUBLIC_URL>/voice/answer`, HTTP POST. Then dial it.
 
-`npm test` runs the tests. `render.yaml` sets it up on Render's free plan.
+`npm test` runs the tests. `npm run phrases` asks the real AI about a list of tricky answers in English and Hindi, and counts how often it hears "coming" from someone who did not say so. It uses up part of Groq's free daily limit.
+
+`render.yaml` sets it up on Render's free plan.
 
 ## Licence
 

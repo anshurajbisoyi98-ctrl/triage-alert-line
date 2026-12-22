@@ -78,7 +78,8 @@ What to put in "answer", judged only by what the person said:
 - "not_yet": anything else than the three below. They ask a question, ask you to repeat, say \
 maybe, or say something unclear. Also when they are coming but gave no time and you have not asked \
 for it yet. Put your next words in "say".
-- "coming": they clearly say they will come. Put the time they gave in "minutes".
+- "coming": they clearly say they will come. Put the time they gave in "minutes": \
+"half an hour" is 30 and "right now" is 0. "Soon" is not a time.
 - "cannot_come": they clearly say they cannot come, or that this is not their duty.
 - "nobody_there": you hear a voicemail greeting or a recording, or it is a wrong number.
 Everything but "not_yet" ends the call, and the line reads the answer back: then leave "say" empty. \

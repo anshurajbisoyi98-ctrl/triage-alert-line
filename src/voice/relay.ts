@@ -77,6 +77,8 @@ function converse(ws: WebSocket, calls: VoiceCalls | null, brain: Brain): void {
   /** Practice: from the first doctor, to the offer, to the next doctor. */
   let part: 'first' | 'offer' | 'next' = 'first';
   let offer: NodeJS.Timeout | undefined;
+  /** Turns in a row that brought no answer. */
+  let unclear = 0;
 
   const send = (m: object) => {
     if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(m));
@@ -121,6 +123,7 @@ function converse(ws: WebSocket, calls: VoiceCalls | null, brain: Brain): void {
     const ctx = await ready;
     if (!ctx || done || part !== 'offer') return;
     part = 'next';
+    unclear = 0;
     clearTimeout(offer);
     history.length = 0;
     if (callId !== null) calls?.next?.(callId);
@@ -184,12 +187,18 @@ function converse(ws: WebSocket, calls: VoiceCalls | null, brain: Brain): void {
     if (done || mine !== turn) return;
     current = null;
     if (answer) {
+      unclear = 0;
       const { minutes } = answer;
       const sure = !minutes || minutes === checked?.answer.minutes;
       // Someone who hung up can no longer be asked.
       if (sure || ws.readyState !== WebSocket.OPEN) return finish(answer, ctx);
       check = { answer, heard: true };
       return ask(WORDS[language].check(minutes));
+    }
+    if (++unclear === 2 && !spoken.includes(WORDS[language].keypad)) {
+      const remind = ` ${WORDS[language].remind}`;
+      spoken += remind;
+      send({ type: 'text', token: remind, last: false });
     }
     if (spoken) history.push({ role: 'assistant', content: spoken });
     send({ type: 'text', token: '', last: true });
