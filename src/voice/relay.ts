@@ -48,14 +48,19 @@ export function attachRelay(
 ): void {
   const wss = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 });
   const url = `${config.PUBLIC_URL.replace(/^https/, 'wss')}${PATH}`;
-  // Socket.IO listens on the same server; every path but ours is left to it.
   server.on('upgrade', (req, socket, head) => {
-    if (req.url?.replace(/\/$/, '') !== PATH) return;
+    // Node leaves the socket without a listener here: a dropped connection would stop the process.
+    socket.on('error', () => socket.destroy());
+    if (req.url?.replace(/\/$/, '') !== PATH) {
+      socket.destroy();
+      return;
+    }
     const signature = req.headers['x-twilio-signature'];
     const signed = [url, `${url}/`].some((u) =>
       validSignature(config.TWILIO_AUTH_TOKEN, u, {}, String(signature)),
     );
     if (!signed) {
+      socket.once('finish', () => socket.destroy()); // do not wait for the other side to close
       socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
       return;
     }

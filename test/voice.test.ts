@@ -1,7 +1,7 @@
 // The practice line against a stand-in for Groq: nothing leaves the machine.
 import { createHmac } from 'node:crypto';
 import { createServer, type Server } from 'node:http';
-import type { AddressInfo } from 'node:net';
+import { connect as tcp, type AddressInfo } from 'node:net';
 import express from 'express';
 import { WebSocket } from 'ws';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -489,6 +489,32 @@ describe('the demo screen', () => {
     await feed.cancel();
     t.close();
   });
+});
+
+describe('connections that are not a call', () => {
+  it('are closed, and a dropped one cannot stop the server', async () => {
+    const server = createServer();
+    const config = { TWILIO_AUTH_TOKEN: 'test', PUBLIC_URL: 'https://voice.example.test' };
+    attachRelay(server, config, null, { reply: async () => null });
+    const guarded: boolean[] = [];
+    server.on('upgrade', (_req, socket) => guarded.push(socket.listenerCount('error') > 0));
+    await new Promise<void>((r) => server.listen(0, r));
+    const { port } = server.address() as AddressInfo;
+    const closed = (path: string) => {
+      const c = tcp(port, '127.0.0.1')
+        .on('error', () => {})
+        .resume();
+      c.write(
+        `GET ${path} HTTP/1.1\r\nHost: x\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n`,
+      );
+      return new Promise((r) => c.once('close', r));
+    };
+    await closed('/voice/relay');
+    await closed('/other');
+    // Without a listener, an error on the socket would stop the whole process.
+    expect(guarded).toEqual([true, true]);
+    await new Promise((r) => server.close(r));
+  }, 3000);
 });
 
 describe('Groq', () => {
